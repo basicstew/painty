@@ -15,9 +15,13 @@ Open `index.html` in Safari (iPhone) or Chrome (Android). It is one self-contain
 
 To keep it on your home screen, host it (below), open it in Safari, then Share → *Add to Home Screen*.
 
-## Hosting
+## Hosting on GitHub Pages
 
-Any static host works, as long as it serves HTTPS (needed for video recording on phones). For example, GitHub Pages: repo Settings → Pages → deploy from branch → root.
+1. On GitHub: **Settings → Pages**.
+2. Under *Build and deployment*, set **Source** to *Deploy from a branch*, pick the branch holding `index.html` and the **/ (root)** folder, then **Save**.
+3. After a minute the site is live at `https://<your-username>.github.io/painty/`.
+
+Pages on a private repository needs a paid GitHub plan; on the free plan the repository must be public. Any other static HTTPS host works too.
 
 ## How it works
 
