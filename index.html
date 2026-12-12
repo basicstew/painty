@@ -496,12 +496,17 @@ function unlockAudio() {
 }
 for (const el of [$('#openBtn'), $('#export'), $('#tapStart')]) el.addEventListener('click', unlockAudio);
 document.addEventListener('pointerdown', unlockAudio, {once: true});
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error('timeout'); })]);
 async function prepAudio(file) {
   aBuf = null; aMode = 'none';
   if (!actx) return;
-  if (file.size < 350 * 1048576) {
-    try { const ab = await file.arrayBuffer(); aBuf = await new Promise((ok, no) => { const p = actx.decodeAudioData(ab, ok, no); if (p && p.catch) p.catch(no); }); aMode = 'buffer'; return; }
-    catch (e) { aBuf = null; }
+  if (file.size < 200 * 1048576) {
+    try {
+      const ab = await withTimeout(file.arrayBuffer(), 20000);
+      aBuf = await withTimeout(new Promise((ok, no) => { const p = actx.decodeAudioData(ab, ok, no); if (p && p.catch) p.catch(no); }), 20000);
+      aMode = 'buffer'; return;
+    } catch (e) { aBuf = null; }
   }
   try { if (!aEl) { aEl = actx.createMediaElementSource(vid); aEl.connect(aDest); } aMode = 'element'; } catch (e) { aMode = 'none'; }
 }
@@ -528,6 +533,22 @@ function setProg(p) {
   $('#pct').textContent = (job.n > 1 ? `${job.i + 1} of ${job.n} · ` : '') + pct + '%';
 }
 const once = (el, ev) => new Promise(r => el.addEventListener(ev, r, {once: true}));
+function stage(t) { if (job) $('#pct').textContent = (job.n > 1 ? `${job.i + 1} of ${job.n} · ` : '') + t; }
+// Resolves once the hidden video has a frame to paint. iPhone Safari often won't decode
+// (or fire loadeddata) for a video that hasn't been played, so give it a muted play/pause nudge.
+function videoReady(ms = 20000) {
+  return new Promise(r => {
+    let done = false, to = 0, nudged = false;
+    const hs = [];
+    const fin = v => { if (done) return; done = true; clearTimeout(to); for (const [e, h] of hs) vid.removeEventListener(e, h); r(v); };
+    const good = () => { if (vid.readyState >= 2 && vid.videoWidth) fin(true); };
+    const nudge = () => { good(); if (done || nudged) return; nudged = true; const pp = vid.play(); if (pp && pp.then) pp.then(() => { vid.pause(); good(); }, () => {}); };
+    hs.push(['loadeddata', good], ['canplay', good], ['playing', good], ['timeupdate', good], ['seeked', good], ['loadedmetadata', nudge], ['error', () => fin(false)]);
+    for (const [e, h] of hs) vid.addEventListener(e, h);
+    to = setTimeout(() => fin(vid.readyState >= 2 && !!vid.videoWidth), ms);
+    good();
+  });
+}
 async function loadSource(f) {
   if (objURL) URL.revokeObjectURL(objURL); objURL = URL.createObjectURL(f);
   if (f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic)$/i.test(f.name)) {
@@ -535,8 +556,8 @@ async function loadSource(f) {
     try { await img.decode(); } catch (e) { return false; }
     vid.pause(); src = {kind: 'image', el: img, w: img.naturalWidth, h: img.naturalHeight};
   } else {
-    vid.src = objURL; vid.muted = true;
-    const ok = await new Promise(r => { vid.onloadeddata = () => r(true); vid.onerror = () => r(false); });
+    vid.src = objURL; vid.muted = true; vid.load();
+    const ok = await videoReady();
     if (!ok || !vid.videoWidth) return false;
     src = {kind: 'video', el: vid, w: vid.videoWidth, h: vid.videoHeight};
   }
@@ -549,6 +570,7 @@ async function needTap() {
   $('#tapStart').hidden = true;
 }
 async function paintVideo(f) {
+  stage('Reading sound…');
   await prepAudio(f);
   if (aMode !== 'none' && actx.state !== 'running') {
     actx.resume().catch(() => {});
@@ -565,9 +587,9 @@ async function paintVideo(f) {
   rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
   const stopped = once(rec, 'stop');
   vid.loop = false; vid.pause();
-  if (vid.currentTime > 0) { vid.currentTime = 0; await once(vid, 'seeked'); }
+  if (vid.currentTime > 0) { vid.currentTime = 0; await Promise.race([once(vid, 'seeked'), sleep(3000)]); }
   dirty = true; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  rec.start(1000);
+  rec.start(1000); setProg(0);
   vid.muted = aMode !== 'element';
   try { await vid.play(); }
   catch (e) {
@@ -603,6 +625,7 @@ async function runQueue(files) {
   for (let i = 0; i < files.length && !job.cancelled; i++) {
     job.i = i; setProg(0);
     const f = files[i];
+    stage('Opening…');
     if (!(await loadSource(f))) { failed++; continue; }
     let r = null;
     try { r = src.kind === 'image' ? await paintImage(f) : (window.MediaRecorder && cv.captureStream ? await paintVideo(f) : null); }
